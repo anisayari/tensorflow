@@ -33,14 +33,14 @@ def write_build_info(filename, build_config, key_value_list):
       module as additional fields.
 
   Raises:
-    ValueError: For invalid assignments, duplicate names or reserved keys.
+    ValueError: For an unknown build configuration, invalid assignments,
+      duplicate names or reserved keys.
   """
   module_docstring = "\"\"\"Generates a Python module containing information "
   module_docstring += "about the build.\"\"\""
-  if build_config == "cuda":
-    build_config_bool = "True"
-  else:
-    build_config_bool = "False"
+  if build_config not in ("cpu", "cuda"):
+    raise ValueError("Expected build_config to be 'cpu' or 'cuda'.")
+  build_config_bool = str(build_config == "cuda")
 
   key_value_pair_stmts = []
   if key_value_list:
@@ -83,8 +83,11 @@ is_cuda_build = %s
 
 %s
 """ % (module_docstring, build_config_bool, key_value_pair_content)
-  with open(filename, "w") as output:
-    output.write(contents)
+  # Only string literals can contain non-ASCII text here. Escape them before
+  # opening the output so the build host's locale cannot truncate the module.
+  encoded = contents.encode("ascii", "backslashreplace")
+  with open(filename, "wb") as output:
+    output.write(encoded)
 
 
 def main():
@@ -94,10 +97,13 @@ def main():
       "--build_config", required=True,
       help="Either 'cuda' for GPU builds or 'cpu' for CPU builds.")
   parser.add_argument("--raw_generate", required=True, help="Generate build_info.py")
-  parser.add_argument("--key_value", nargs="*", help="List of key=value pairs.")
+  parser.add_argument(
+      "--key_value", nargs="*", action="append", default=[],
+      help="List of key=value pairs. May be repeated.")
   args = parser.parse_args()
   try:
-    write_build_info(args.raw_generate, args.build_config, args.key_value)
+    fields = [pair for group in args.key_value for pair in group]
+    write_build_info(args.raw_generate, args.build_config, fields)
   except ValueError as error:
     parser.error(str(error))
 

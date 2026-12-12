@@ -20,6 +20,8 @@ from __future__ import print_function
 import os
 import runpy
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -45,6 +47,34 @@ class BuildInfoTest(unittest.TestCase):
   def test_no_extra_fields(self):
     gen_build_info.write_build_info(self.output, "cpu", None)
     self.assertFalse(runpy.run_path(self.output)["is_cuda_build"])
+
+  def test_non_ascii_values_use_portable_source(self):
+    value = u"\u00e9t\u00e9=\u661f\U0001f680\\literal"
+    gen_build_info.write_build_info(self.output, "cpu", [u"label=" + value])
+    with open(self.output, "rb") as module:
+      module.read().decode("ascii")
+    self.assertEqual(value, runpy.run_path(self.output)["label"])
+
+  def test_unknown_configuration_preserves_the_previous_module(self):
+    gen_build_info.write_build_info(self.output, "cuda", None)
+    for name in ("", "cdua", "CPU"):
+      with self.assertRaises(ValueError):
+        gen_build_info.write_build_info(self.output, name, [])
+    self.assertTrue(runpy.run_path(self.output)["is_cuda_build"])
+
+  def test_cli_combines_repeated_options_and_checks_all_duplicates(self):
+    script = os.path.join(os.path.dirname(__file__), "gen_build_info.py")
+    args = [sys.executable, script,
+            "--raw_generate", self.output, "--build_config", "cpu",
+            "--key_value", "first=one", "--key_value", "last=two=three"]
+    subprocess.check_call(args)
+    fields = runpy.run_path(self.output)
+    self.assertEqual(fields["first"], "one")
+    self.assertEqual(fields["last"], "two=three")
+    with self.assertRaises(subprocess.CalledProcessError):
+      subprocess.check_output(args + ["--key_value", "first=duplicate"],
+                              stderr=subprocess.STDOUT)
+    self.assertEqual(runpy.run_path(self.output)["first"], "one")
 
   def test_invalid_assignments_leave_previous_output_intact(self):
     gen_build_info.write_build_info(self.output, "cpu", ["version=1"])
