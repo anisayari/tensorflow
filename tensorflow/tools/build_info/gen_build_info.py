@@ -18,10 +18,12 @@ from __future__ import absolute_import
 from __future__ import division
 from __future__ import print_function
 import argparse
+import keyword
+import re
 
 
 def write_build_info(filename, build_config, key_value_list):
-  """Writes a Python that describes the build.
+  """Writes a Python module that describes the build.
 
   Args:
     filename: filename to write to.
@@ -31,8 +33,7 @@ def write_build_info(filename, build_config, key_value_list):
       module as additional fields.
 
   Raises:
-    ValueError: If `key_value_list` includes the key "is_cuda_build", which
-      would clash with one of the default fields.
+    ValueError: For invalid assignments, duplicate names or reserved keys.
   """
   module_docstring = "\"\"\"Generates a Python module containing information "
   module_docstring += "about the build.\"\"\""
@@ -43,8 +44,15 @@ def write_build_info(filename, build_config, key_value_list):
 
   key_value_pair_stmts = []
   if key_value_list:
+    seen = set()
     for arg in key_value_list:
-      key, value = arg.split("=")
+      key, separator, value = arg.partition("=")
+      if (not separator or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*\Z", key)
+          or keyword.iskeyword(key) or key == "__debug__"):
+        raise ValueError("Expected a Python identifier followed by =value.")
+      if key in seen:
+        raise ValueError("Duplicate build information key: %s" % key)
+      seen.add(key)
       if key == "is_cuda_build":
         raise ValueError("The key \"is_cuda_build\" cannot be passed as one of "
                          "the --key_value arguments.")
@@ -75,25 +83,24 @@ is_cuda_build = %s
 
 %s
 """ % (module_docstring, build_config_bool, key_value_pair_content)
-  open(filename, "w").write(contents)
+  with open(filename, "w") as output:
+    output.write(contents)
 
 
-parser = argparse.ArgumentParser(
-    description="""Build info injection into the PIP package.""")
+def main():
+  parser = argparse.ArgumentParser(
+      description="Build info injection into the PIP package.")
+  parser.add_argument(
+      "--build_config", required=True,
+      help="Either 'cuda' for GPU builds or 'cpu' for CPU builds.")
+  parser.add_argument("--raw_generate", required=True, help="Generate build_info.py")
+  parser.add_argument("--key_value", nargs="*", help="List of key=value pairs.")
+  args = parser.parse_args()
+  try:
+    write_build_info(args.raw_generate, args.build_config, args.key_value)
+  except ValueError as error:
+    parser.error(str(error))
 
-parser.add_argument(
-    "--build_config",
-    type=str,
-    help="Either 'cuda' for GPU builds or 'cpu' for CPU builds.")
 
-parser.add_argument("--raw_generate", type=str, help="Generate build_info.py")
-
-parser.add_argument("--key_value", type=str, nargs="*",
-                    help="List of key=value pairs.")
-
-args = parser.parse_args()
-
-if args.raw_generate is not None and args.build_config is not None:
-  write_build_info(args.raw_generate, args.build_config, args.key_value)
-else:
-  raise RuntimeError("--raw_generate and --build_config must be used")
+if __name__ == "__main__":
+  main()
